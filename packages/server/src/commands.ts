@@ -467,6 +467,12 @@ export const commandHandlers: Record<string, Handler> = {
   clearLogs: ({ dataDirectory }) => ({ cleared: clearLogs(dataDirectory) }),
   attach: attachHandler,
   run: runHandler,
+  followUp: (context, command) => {
+    const prompt = typeof command.prompt === "string" ? command.prompt : "";
+    requireConfirmationForMentions(context, command, prompt);
+    context.runs.followUp(command.boardId!, command.nodeId, prompt);
+    return { ok: true };
+  },
   regenerate: (context, command) => {
     const { boards, runs } = context;
     const boardId = command.boardId!;

@@ -7,7 +7,6 @@ export interface Settings {
   defaultNodeWidth: number;
   defaultNodeHeight: number;
   blinkForAttention: boolean;
-  snapNextPrompt: boolean;
   groupToolCalls: boolean;
   defaultModel: string;
   defaultPermissionMode: string;
@@ -90,7 +89,7 @@ export type ThemeChoice = "system" | "light" | "dark";
 export const THEME_CHOICES: ThemeChoice[] = ["system", "light", "dark"];
 
 
-export const DEFAULT_SETTINGS: Settings = { followScroll: true, defaultNodeWidth: NODE_WIDTH, defaultNodeHeight: NODE_HEIGHT, blinkForAttention: true, snapNextPrompt: false, groupToolCalls: false, defaultModel: DEFAULT_MODEL_PREFERENCE, defaultPermissionMode: RUNTIME_DEFAULT_PERMISSION_MODE, isSidebarOpen: true, isContextPanelOpen: false, readerWidth: READER_DEFAULT_WIDTH, answerFont: "sans", theme: "system", flowDirection: "horizontal", subagentDisplay: "node", altClickZoom: ALT_CLICK_ZOOM_DEFAULT, keyboardPan: "none", keyboardPanSpeed: KEYBOARD_PAN_SPEED_DEFAULT, showTopbarMeters: true, showClaudeCost: false, costWindows: ["hour"], agentDiagnosticsAccess: true, agentCrossNodeLogs: true, activeJobsShown: ACTIVE_JOBS_SHOWN_DEFAULT, activeJobsStyle: "normal", boardMemoryMinutes: BOARD_MEMORY_MINUTES_DEFAULT, shownTags: ALL_NODE_TAGS, keybinds: normaliseKeybinds({}) };
+export const DEFAULT_SETTINGS: Settings = { followScroll: true, defaultNodeWidth: NODE_WIDTH, defaultNodeHeight: NODE_HEIGHT, blinkForAttention: true, groupToolCalls: false, defaultModel: DEFAULT_MODEL_PREFERENCE, defaultPermissionMode: RUNTIME_DEFAULT_PERMISSION_MODE, isSidebarOpen: true, isContextPanelOpen: false, readerWidth: READER_DEFAULT_WIDTH, answerFont: "sans", theme: "system", flowDirection: "horizontal", subagentDisplay: "node", altClickZoom: ALT_CLICK_ZOOM_DEFAULT, keyboardPan: "none", keyboardPanSpeed: KEYBOARD_PAN_SPEED_DEFAULT, showTopbarMeters: true, showClaudeCost: false, costWindows: ["hour"], agentDiagnosticsAccess: true, agentCrossNodeLogs: true, activeJobsShown: ACTIVE_JOBS_SHOWN_DEFAULT, activeJobsStyle: "normal", boardMemoryMinutes: BOARD_MEMORY_MINUTES_DEFAULT, shownTags: ALL_NODE_TAGS, keybinds: normaliseKeybinds({}) };
 
 const STORAGE_KEY = "branchboard.settings";
 const OVERRIDE_KEY = "branchboard.settingsOverride";
@@ -105,7 +104,6 @@ const normalizers: SettingNormalizers = {
     return Number.isFinite(width) ? Math.min(NODE_MAX_WIDTH, Math.max(NODE_MIN_WIDTH, Math.round(width))) : DEFAULT_SETTINGS.defaultNodeWidth;
   },
   blinkForAttention: (value) => (typeof value === "boolean" ? value : DEFAULT_SETTINGS.blinkForAttention),
-  snapNextPrompt: (value) => (typeof value === "boolean" ? value : DEFAULT_SETTINGS.snapNextPrompt),
   groupToolCalls: (value) => (typeof value === "boolean" ? value : DEFAULT_SETTINGS.groupToolCalls),
   defaultNodeHeight: (value) => {
     const height = Number(value);
@@ -154,7 +152,6 @@ const normalize = (raw: Partial<Record<keyof Settings, unknown>>): Settings => (
   followScroll: normalizers.followScroll(raw.followScroll),
   defaultNodeWidth: normalizers.defaultNodeWidth(raw.defaultNodeWidth),
   defaultNodeHeight: normalizers.defaultNodeHeight(raw.defaultNodeHeight),
-  snapNextPrompt: normalizers.snapNextPrompt(raw.snapNextPrompt),
   groupToolCalls: normalizers.groupToolCalls(raw.groupToolCalls),
   blinkForAttention: normalizers.blinkForAttention(raw.blinkForAttention),
   defaultModel: normalizers.defaultModel(raw.defaultModel),

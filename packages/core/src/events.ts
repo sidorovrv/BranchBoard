@@ -31,6 +31,10 @@ const runReducers: { [T in RunEvent["type"]]: RunReducer<Extract<RunEvent, { typ
       () => ({ type: event.partType, text: event.text }),
       (part) => ({ ...part, text: part.text + event.text }),
     ),
+  followUp: (parts, nodeId, roll, event) => {
+    const part = () => ({ type: "text" as const, text: `\n\n**Follow-up:** ${event.prompt}\n\n`, meta: { followUp: event.prompt } });
+    return upsertPart(parts, nodeId, roll, event.partKey, part, (existing) => existing);
+  },
   retry: (parts, nodeId, roll, event) =>
     upsertPart(
       parts,

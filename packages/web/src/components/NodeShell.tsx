@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Handle, Position, useConnection, useStore as useFlowStore, type Node, type NodeProps } from "@xyflow/react";
-import { activeRollOf, cacheReadShareOf, childIdsOf, edgesAtSide, isOnFlowAxis, isOutputSide, SIDES, usedSidesOf, type Side, formatCost, formatDuration, formatTokens, isChosen, isInFlight, isStale, isSummaryUsable, NODE_MAX_HEIGHT, NODE_MAX_WIDTH, preferredPermissionMode, UNSET_CHOICE, lockedNodeIds, minSizeOf, partsOfRoll, rollNumbersOf, subagentIdsOf, type GraphNode, type Part } from "@branchboard/core";
+import { activeRollOf, chatNumberOf, cacheReadShareOf, childIdsOf, edgesAtSide, isOnFlowAxis, isOutputSide, SIDES, usedSidesOf, type Side, formatCost, formatDuration, formatTokens, isChosen, isInFlight, isStale, isSummaryUsable, NODE_MAX_HEIGHT, NODE_MAX_WIDTH, preferredPermissionMode, UNSET_CHOICE, lockedNodeIds, minSizeOf, partsOfRoll, rollNumbersOf, subagentIdsOf, type GraphNode, type Part } from "@branchboard/core";
 import { availableNodeActions, commitGraphEdit, createAndFocus } from "../actions";
 import { fetchWorkspaceFiles } from "../api";
 import { attachToNode, droppedFiles, hasFiles } from "../attachments";
@@ -26,6 +26,7 @@ import { NodeLiveControls, NodePrompt, NodeRequests, useNodeRevert } from "./Cha
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { ComposerFrame } from "../kit/ComposerFrame";
 import { ComposerPicker, insertPick, triggerAt, usePickerItems, type PickerItem } from "../kit/ComposerPicker";
+import { PromptBlock } from "../kit/PromptBlock";
 import { PromptEditor, type PromptEditorHandle } from "../kit/PromptEditor";
 import { RecoveryButton } from "./RecoveryButton";
 import { RememberedScroll, useRememberedScroll } from "../nodeScroll";
@@ -251,10 +252,61 @@ const useRequestNodeIds = (node: GraphNode, parts: Part[]): string[] => {
   return [node.id, ...inlineIds];
 };
 
+const followUpDrafts = new Map<string, string>();
+
+const FollowUpBox = ({ node }: { node: GraphNode }) => {
+  const [prompt, setPrompt] = useState(() => followUpDrafts.get(node.id) ?? "");
+  const [isSending, setIsSending] = useState(false);
+  const editor = useRef<PromptEditorHandle>(null);
+  const change = (text: string) => {
+    followUpDrafts.set(node.id, text);
+    setPrompt(text);
+  };
+  const send = async () => {
+    if (!prompt.trim() || isSending) return;
+    setIsSending(true);
+    const sent = await sendBoardCommand({ type: "followUp", nodeId: node.id, prompt });
+    setIsSending(false);
+    if (!sent) return;
+    followUpDrafts.delete(node.id);
+    editor.current?.replace("", 0);
+    setPrompt("");
+  };
+  return (
+    <ComposerFrame
+      className="follow-up"
+      editor={
+        <PromptEditor
+          ref={editor}
+          className="composer-editor"
+          value={prompt}
+          placeholder="Ask a follow-up… (Shift+Enter for a new line)"
+          onChange={change}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing) return false;
+            event.preventDefault();
+            void send();
+            return true;
+          }}
+        />
+      }
+      send={{ label: "Send (Enter)", disabled: !prompt.trim() || isSending, onClick: () => void send() }}
+    />
+  );
+};
+
+const FollowUpPrompt = ({ prompt }: { prompt: string }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
+  return <PromptBlock prompt={prompt} isExpanded={isExpanded} onExpandedChange={setIsExpanded} />;
+};
+
 const ChatBody = ({ node, parts, roll }: { node: GraphNode; parts: Part[]; roll: number }) => {
   const isFinished = SETTLED_STATUSES.includes(node.status) || roll !== activeRollOf(node);
   const answer = useRef<HTMLDivElement>(null);
   const renderSubagentPart = useRenderSubagentPart();
+  const renderPart = (part: Part) => (typeof part.meta?.followUp === "string" ? <FollowUpPrompt prompt={part.meta.followUp} /> : renderSubagentPart(part));
+  const isLocked = useBoard((state) => lockedNodeIds(state.view.graph).has(node.id));
+  const takesFollowUp = node.kind === "turn" && SETTLED_STATUSES.includes(node.status) && roll === activeRollOf(node) && !isLocked;
   const requestNodeIds = useRequestNodeIds(node, parts);
   const isGrouping = useSettings((state) => state.settings.groupToolCalls);
   const isFollowing = useSettings((state) => state.settings.followScroll);
@@ -280,8 +332,13 @@ const ChatBody = ({ node, parts, roll }: { node: GraphNode; parts: Part[]; roll:
           <NodeRequests nodeIds={requestNodeIds} />
         </>
       }
-      renderPart={renderSubagentPart}
-      footer={<NodeLiveControls node={node} />}
+      renderPart={renderPart}
+      footer={
+        <>
+          <NodeLiveControls node={node} />
+          {takesFollowUp && <FollowUpBox key={node.id} node={node} />}
+        </>
+      }
     />
   );
 };
@@ -293,7 +350,16 @@ const TitleLabel = ({ node }: { node: GraphNode }) => {
     setIsEditing(false);
     if (title.trim() && title.trim() !== node.title) void sendBoardCommand({ type: "editNode", nodeId: node.id, fields: { title: title.trim() } });
   };
-  if (!isEditing) return <div className="node-label" onDoubleClick={() => (setTitle(node.title), setIsEditing(true))}>{node.title}</div>;
+  const startEditing = () => (setTitle(node.title), setIsEditing(true));
+  if (!isEditing)
+    return (
+      <>
+        <div className="node-label" onDoubleClick={startEditing}>{node.title}</div>
+        <button type="button" className="title-edit nodrag" title="Edit title" aria-label="Edit title" onClick={startEditing}>
+          <Icon name="edit" />
+        </button>
+      </>
+    );
   return <input className="node-label-input nodrag" autoFocus value={title} onChange={(event) => setTitle(event.target.value)} onBlur={commit} onKeyDown={(event) => (event.key === "Enter" && commit()) || (event.key === "Escape" && (setTitle(node.title), setIsEditing(false)))} />;
 };
 
@@ -413,15 +479,6 @@ const NodeActions = ({ node }: { node: GraphNode }) => {
         </button>
       ))}
     </div>
-  );
-};
-
-const NextPrompt = ({ node }: { node: GraphNode }) => {
-  const snapBelow = useSettings((state) => state.settings.snapNextPrompt);
-  return (
-    <button className="next-prompt" onClick={() => void createAndFocus({ type: "reply", parentIds: [node.id], snapBelow })}>
-      Next prompt…
-    </button>
   );
 };
 
@@ -569,6 +626,7 @@ const NodeShellComponent = ({ data, selected }: NodeProps<BranchNode>) => {
     return () => clearTimeout(timer);
   }, [isUnseen, isLowDetail, isPageVisible, selected, data.nodeId, node?.completedAt]);
   if (!node) return null;
+  const chatNumber = chatNumberOf(graph, node.id);
   const isBlocked = !isInFlight(node) && lockedNodeIds(graph).has(node.id);
   const summaryState = !node.summary?.text ? "none" : isSummaryUsable(graph, node) ? "fresh" : "stale";
   const acceptDrop = (event: ReactDragEvent) => {
@@ -586,6 +644,7 @@ const NodeShellComponent = ({ data, selected }: NodeProps<BranchNode>) => {
           <TitleLabel node={node} />
           {node.pinned && <span className="pin-mark" title="Pinned: it cannot be moved or resized"><Icon name="pin" /></span>}
           {!isLowDetail && <CommentsChip node={node} zoom={zoom} />}
+          {chatNumber !== undefined && <span className="node-number" title="Chat number, in order of creation">{chatNumber}</span>}
         </div>
         {isLowDetail && <CommentsChip node={node} zoom={zoom} />}
         {(node.kind === "turn" || node.kind === "subagent") && <Badges node={node} stale={stale} isBlocked={isBlocked} summaryState={summaryState} />}
@@ -597,7 +656,6 @@ const NodeShellComponent = ({ data, selected }: NodeProps<BranchNode>) => {
       </div>
       {selected && isOnlySelected && !isLowDetail && (
         <div className="node-below nodrag">
-          {node.kind === "turn" && SETTLED_STATUSES.includes(node.status) && <NextPrompt node={node} />}
           <NodeActions node={node} />
         </div>
       )}

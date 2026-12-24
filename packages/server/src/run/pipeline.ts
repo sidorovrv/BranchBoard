@@ -8,6 +8,10 @@ import {
   branchTitle,
   budgetStateOf,
   contextHash,
+  contextTurns,
+  descendantIds,
+  lockedNodeIds,
+  turnOf,
   DEFAULT_BOARD_TITLE,
   descendantTitlePatches,
   describeContext,
@@ -48,6 +52,7 @@ import {
   type RuntimeId,
   type RuntimeRef,
   type SessionPlan,
+  type Turn,
   type Usage,
 } from "@branchboard/core";
 import type { AttachmentStore } from "../attachments";
@@ -136,6 +141,7 @@ export const createRunService = (
   const waiters = createAnswerWaiters();
   const catalogCache = new Map<string, { at: number; catalog: Promise<Catalog | undefined> }>();
   const resumingNodeIds = new Set<Id>();
+  const followUps = new Map<Id, { prompt: string; previousStatus: NodeStatus }>();
   const answeringRequestIds = new Set<Id>();
 
   const runtimeOf = (runtimeId: RuntimeId): RuntimeSteps => {
@@ -274,13 +280,20 @@ export const createRunService = (
       if (outcome.answerChars === 0 && !scope.signal.aborted) log.warn("run", `Node ${scope.nodeId} finished without any answer text`);
     });
 
-  const persistRun = (boardId: Id, nodeId: Id, status: NodeStatus, outcome: RunOutcome) => {
+  const addedUsage = (earlier: Usage | undefined, latest: Usage | undefined): Usage | undefined => {
+    if (!earlier || !latest) return latest ?? earlier;
+    const sum = (key: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens" | "costUsd") =>
+      earlier[key] === undefined && latest[key] === undefined ? {} : { [key]: (earlier[key] ?? 0) + (latest[key] ?? 0) };
+    return { ...latest, ...sum("inputTokens"), ...sum("outputTokens"), ...sum("cacheReadTokens"), ...sum("cacheCreationTokens"), ...sum("costUsd") };
+  };
+
+  const persistRun = (boardId: Id, nodeId: Id, status: NodeStatus, outcome: RunOutcome, earlierUsage?: Usage) => {
     const node = boards.stateOf(boardId).graph.nodes[nodeId];
     boards.flushParts(boardId, nodeId);
     patchNode(boardId, nodeId, {
       status,
       stopped: outcome.stopped,
-      usage: outcome.usage,
+      usage: addedUsage(earlierUsage, outcome.usage),
       runtimeRef: outcome.runtimeRef,
       completedAt: now(),
       rev: node.rev + 1,
@@ -405,24 +418,35 @@ export const createRunService = (
     commandName?: string;
   }
 
-  const prepareRun = async (boardId: Id, nodeId: Id, scope: RunScope): Promise<PreparedRun> => {
+  const followUpPlan = (boardId: Id, node: GraphNode, previousTurn: Turn): SessionPlan => {
+    const { graph, parts } = boards.stateOf(boardId);
+    const isReusable = node.status === "done" && !node.stopped && !node.forceAssemble && node.runtimeRef !== undefined && node.contextHash === contextHash(graph, node.id);
+    if (!isReusable) return { spine: undefined, missingTurns: [...contextTurns(graph, parts, node.id), previousTurn] };
+    return { spine: { nodeId: node.id, runtimeRef: node.runtimeRef!, ...(node.compactedAt ? { compactedAt: node.compactedAt } : {}) }, missingTurns: [] };
+  };
+
+  const prepareRun = async (boardId: Id, nodeId: Id, scope: RunScope, followUp?: { prompt: string; plan: SessionPlan }): Promise<PreparedRun> => {
     const state = boards.stateOf(boardId);
     const node = state.graph.nodes[nodeId];
     const catalog = await catalogOf(state.board.mode, state.board.workspacePath);
-    await summariseIfContextIsLarge(boardId, nodeId, catalog);
-    const expanded = expandSlashCommand(node.prompt, catalog?.commands);
-    if (expanded.command && !expanded.command.passThrough) expanded.text = await expandCommandTemplate(node.prompt, expanded.command, state.board.workspacePath);
-    const mentions = resolveMentions(node.prompt, state.board.workspacePath, { agents: catalog?.agents ?? [], subagents: catalog?.subagents, skills: catalog?.skills?.map((skill) => skill.id) });
+    if (!followUp) await summariseIfContextIsLarge(boardId, nodeId, catalog);
+    const prompt = followUp?.prompt ?? node.prompt;
+    const expanded = expandSlashCommand(prompt, catalog?.commands);
+    if (expanded.command && !expanded.command.passThrough) expanded.text = await expandCommandTemplate(prompt, expanded.command, state.board.workspacePath);
+    const mentions = resolveMentions(prompt, state.board.workspacePath, { agents: catalog?.agents ?? [], subagents: catalog?.subagents, skills: catalog?.skills?.map((skill) => skill.id) });
     scope.subagents = mentions.subagents;
     scope.skills = mentions.skills;
-    const { plan, hash, contextNodeIds } = resolveContext(boardId, nodeId);
-    const attachmentFiles: RunFile[] = attachmentsToSend(plan, node).map((item) => ({ name: item.name, mime: item.mime, path: attachments.pathOf(item.id) }));
+    const resolved = resolveContext(boardId, nodeId);
+    const { hash, contextNodeIds } = resolved;
+    const plan = followUp?.plan ?? resolved.plan;
+    const sentAttachments = followUp ? plan.missingTurns.flatMap((turn) => turn.attachments) : attachmentsToSend(plan, node);
+    const attachmentFiles: RunFile[] = sentAttachments.map((item) => ({ name: item.name, mime: item.mime, path: attachments.pathOf(item.id) }));
     scope.files = [...attachmentFiles, ...mentions.files];
     scope.agent = mentions.agent ?? node.agent;
     const context = renderTurns(plan.missingTurns);
-    const isShellPrompt = catalog?.shellPrompts === true && node.prompt.trimStart().startsWith("!");
+    const isShellPrompt = catalog?.shellPrompts === true && prompt.trimStart().startsWith("!");
     const isSentAlone = expanded.command?.passThrough === true || isShellPrompt;
-    const request = isSentAlone ? expanded.text.trim() : renderRequest(expanded.text, node.quoteText);
+    const request = isSentAlone ? expanded.text.trim() : renderRequest(expanded.text, followUp ? undefined : node.quoteText);
     scope.contextNote = isSentAlone && context ? context : undefined;
     return { plan, hash, contextNodeIds, context, request, input: scope.contextNote || !context ? request : `${context}\n\n${request}`, commandName: expanded.command?.name };
   };
@@ -453,10 +477,12 @@ export const createRunService = (
     const state = boards.stateOf(boardId);
     const node = state.graph.nodes[nodeId];
     const isResuming = resumingNodeIds.delete(nodeId);
+    const followUp = followUps.get(nodeId);
+    followUps.delete(nodeId);
     if (!node || node.deleted || node.status !== "queued") return;
     const runtime = runtimeOf(state.board.mode);
     const controller = new AbortController();
-    const outcome: RunOutcome = { stopped: false, answerChars: 0, errors: [], satellites: new Map(), runtimeRef: isResuming ? node.runtimeRef : undefined, partKeyPrefix: isResuming ? `resume${now()}:` : undefined };
+    const outcome: RunOutcome = { stopped: false, answerChars: 0, errors: [], satellites: new Map(), runtimeRef: isResuming || followUp ? node.runtimeRef : undefined, partKeyPrefix: isResuming ? `resume${now()}:` : followUp ? `followup${now()}:` : undefined };
     const roll = activeRollOf(node);
     const scope: RunScope = {
       boardId,
@@ -482,8 +508,14 @@ export const createRunService = (
     log.info("run", `Starting node ${nodeId} on board ${boardId} (runtime=${state.board.mode}, agent=${node.agent}, model=${node.model}, workspace=${scope.workspacePath})`);
     try {
       activeRuns.set(nodeId, { boardId, isStopping: false, isWaitingForSlot: false, controller, scope, runtime, outcome });
-      patchNode(boardId, nodeId, { status: "running", stopped: false, usage: undefined, startedAt: started, completedAt: undefined, workspaceSnapshot: null, fileHashes: null, reverted: null });
-      const prepared = isResuming ? prepareContinuation(node, scope) : await prepareRun(boardId, nodeId, scope);
+      patchNode(boardId, nodeId, { status: "running", stopped: false, usage: undefined, startedAt: started, completedAt: undefined, ...(followUp ? {} : { workspaceSnapshot: null, fileHashes: null, reverted: null }) });
+      let followUpRun: { prompt: string; plan: SessionPlan } | undefined;
+      if (followUp) {
+        const before = { ...node, status: followUp.previousStatus };
+        followUpRun = { prompt: followUp.prompt, plan: followUpPlan(boardId, before, turnOf(before, boards.stateOf(boardId).parts)) };
+        boards.recordRunEvent(boardId, nodeId, { type: "followUp", partKey: `followup:${now()}`, prompt: followUp.prompt });
+      }
+      const prepared = isResuming ? prepareContinuation(node, scope) : await prepareRun(boardId, nodeId, scope, followUpRun);
       const { plan, hash, contextNodeIds, input } = prepared;
       if (!isResuming) patchNode(boardId, nodeId, { contextHash: hash, contextNodeIds, contextMode: fidelityOf(plan), compactedAt: plan.spine?.compactedAt ?? null });
       runLog.append({
@@ -503,10 +535,10 @@ export const createRunService = (
         resentNodeIds: plan.missingTurns.map((turn) => turn.nodeId),
         files: scope.files.map((file) => ({ name: file.name, mime: file.mime })),
         command: prepared.commandName,
-        prompt: node.prompt,
+        prompt: followUp?.prompt ?? node.prompt,
         input,
       });
-      const snapshot = controller.signal.aborted || !runtime.editsFiles ? undefined : await snapshotWorkspace(scope.workspacePath);
+      const snapshot = controller.signal.aborted || !runtime.editsFiles || (followUp && node.workspaceSnapshot) ? undefined : await snapshotWorkspace(scope.workspacePath);
       if (snapshot) patchNode(boardId, nodeId, { workspaceSnapshot: snapshot });
       if (!controller.signal.aborted) await streamRun(runtime, plan, input, scope, outcome);
       tagSession(runtime, scope, outcome);
@@ -532,7 +564,7 @@ export const createRunService = (
         await recordFileHashes(boardId, nodeId, roll, scope.workspacePath, runtime, outcome.runtimeRef);
         activeRuns.delete(nodeId);
         runLog.append({ event: "end", boardId, nodeId, roll, status, stopped: outcome.stopped, durationMs: now() - started, answerChars: outcome.answerChars, errors: outcome.errors, usage: outcome.usage, runtimeRef: outcome.runtimeRef });
-        persistRun(boardId, nodeId, status, outcome);
+        persistRun(boardId, nodeId, status, outcome, followUp ? node.usage : undefined);
         usage?.record({
           type: "run",
           boardId,
@@ -643,6 +675,21 @@ export const createRunService = (
     pump(boardId);
   };
 
+  const followUp = (boardId: Id, nodeId: Id, prompt: string) => {
+    const { graph } = boards.stateOf(boardId);
+    const node = graph.nodes[nodeId];
+    if (!node || node.deleted || node.kind !== "turn" || !["done", "error", "interrupted"].includes(node.status)) throw new RefusedError("Only a finished chat can take a follow-up");
+    if (!prompt.trim()) throw new RefusedError("Write a prompt first");
+    const locked = lockedNodeIds(graph);
+    if ([nodeId, ...descendantIds(graph, nodeId)].some((id) => locked.has(id))) throw new RefusedError("A chat below this one is queued or running. Stop it first");
+    refuseIfOverBudget(boardId);
+    followUps.set(nodeId, { prompt, previousStatus: node.status });
+    resumingNodeIds.delete(nodeId);
+    patchNode(boardId, nodeId, { status: "queued" });
+    boards.dropHistoryOf(boardId, nodeId);
+    pump(boardId);
+  };
+
   const abort = (boardId: Id, nodeId: Id) => {
     const active = activeRuns.get(nodeId);
     if (active) {
@@ -654,7 +701,9 @@ export const createRunService = (
     const node = boards.stateOf(boardId).graph.nodes[nodeId];
     if (node?.status === "queued") {
       resumingNodeIds.delete(nodeId);
-      patchNode(boardId, nodeId, { status: "idle" });
+      const status = followUps.get(nodeId)?.previousStatus ?? "idle";
+      followUps.delete(nodeId);
+      patchNode(boardId, nodeId, { status });
       pump(boardId);
     } else if (node && node.kind !== "subagent" && isInFlight(node)) {
       closeOpenRequests(boardId, nodeId, "reject");
@@ -746,7 +795,7 @@ export const createRunService = (
       .map(({ boardId, node }) => ({ ...describeRun(names, boardId, node.id, node.status, false), completedAt: node.completedAt, isStopped: node.stopped === true }));
   };
 
-  return { enqueue, resume, abort, listRuns, listFinishedRuns, answerRequest, summarise, compact, control, catalogOf, forgetCatalogs: () => catalogCache.clear(), isActive: (nodeId: Id) => activeRuns.has(nodeId) };
+  return { enqueue, resume, followUp, abort, listRuns, listFinishedRuns, answerRequest, summarise, compact, control, catalogOf, forgetCatalogs: () => catalogCache.clear(), isActive: (nodeId: Id) => activeRuns.has(nodeId) };
 };
 
 export type RunService = ReturnType<typeof createRunService>;
