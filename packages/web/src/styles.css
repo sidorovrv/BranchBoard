@@ -761,8 +761,13 @@ button.reader-title:hover { color: var(--accent-text); text-decoration: underlin
 .telemetry-question { color: var(--accent-text); font-size: 17px; font-weight: 700; }
 .telemetry-actions button { flex: 1; height: auto; min-height: 32px; padding: 6px 10px; }
 .telemetry-preview { padding: 0 22px 18px; }
-.composer.follow-up { flex: none; margin-top: 8px; }
+.composer.follow-up { flex: none; margin: 6px -4px calc(6px - var(--pad-y)); }
+.follow-up .prompt-editor { min-height: 36px; }
 .follow-up .cm-scroller { max-height: 96px; }
+.follow-up .composer-editor .cm-content { padding: 7px 40px 7px 12px; }
+.composer.follow-up .composer-row { position: absolute; right: 4px; bottom: 4px; margin: 0; padding: 0; }
+.follow-up .send-split { margin: 0; }
+.follow-up .send-split .send-main { width: 28px; height: 28px; min-width: 28px; border-radius: 6px; }
 .title-edit { flex: none; display: inline-flex; padding: 0; border: 0; background: none; color: var(--muted); opacity: 0; }
 .title-edit .icon { width: 13px; height: 13px; }
 .node-wrapper:hover .title-edit, .node-wrapper.selected .title-edit, .title-edit:focus-visible { opacity: 1; }
