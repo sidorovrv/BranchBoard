@@ -545,7 +545,7 @@ export const createOpencode2Runtime = (config: Opencode2Config, { serverFor, ser
           throw isNotFound(error) ? new RecoverableError(SESSION_GONE_MESSAGE, "assemble") : error;
         })
       : await callJson(server, directory, "/api/session", { method: "POST", body: JSON.stringify({ location: { directory }, agent: isChosen(scope.agent) ? scope.agent : undefined, model: modelRefOf(scope.model, scope.effort), permissions: permissionRulesOf(scope) }) });
-    if (plan.spine && isChosen(scope.permissionMode)) await callJson(server, directory, `/api/session/${created.data.id}`, { method: "PATCH", body: JSON.stringify({ permissions: permissionRulesOf(scope) }) });
+    if (plan.spine && isChosen(scope.permissionMode)) await call(server, directory, `/api/session/${created.data.id}`, { method: "PATCH", body: JSON.stringify({ permissions: permissionRulesOf(scope) }) });
     const models = await modelsOf(config, server, directory).catch(() => []);
     const used = created.data.model ?? modelRefOf(scope.model, undefined);
     const contextWindow = models.find((model) => model.modelID === used?.id && model.providerID === used?.providerID)?.limit?.context;
