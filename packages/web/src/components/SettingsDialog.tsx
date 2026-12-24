@@ -388,7 +388,6 @@ const SECTIONS: BoardSettingsSection[] = [
       },
       { key: "defaultNodeWidth", kind: "number", label: "Default width", description: "Width of new top-level nodes.", min: NODE_MIN_WIDTH, max: NODE_MAX_WIDTH, unit: "px" },
       { key: "defaultNodeHeight", kind: "number", label: "Default height", description: "Height of new top-level nodes.", min: NODE_MIN_HEIGHT, max: NODE_MAX_HEIGHT, unit: "px" },
-      { key: "snapNextPrompt", kind: "toggle", label: "Snap on Next Prompt", description: "Place “Next prompt…” nodes directly below their parent." },
       { key: "followScroll", kind: "toggle", label: "Follow streaming answers", description: "Keep streaming answers scrolled to the bottom." },
       { key: "blinkForAttention", kind: "toggle", label: "Blink nodes that need an answer", description: "Blink nodes that wait for a question or permission on the minimap and when zoomed out." },
     ],

@@ -260,6 +260,7 @@ export type RunEvent =
   | { type: "todos"; items: TodoItem[] }
   | { type: "subagent.started"; key: string; partKey: string; title: string; agent?: string; prompt?: string }
   | { type: "prompt"; text: string }
+  | { type: "followUp"; partKey: string; prompt: string }
   | { type: "subagent.event"; key: string; event: RunEvent }
   | { type: "usage"; usage: Usage }
   | { type: "retry"; attempt: number; at: number; reason: string }

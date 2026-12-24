@@ -161,6 +161,37 @@ export const isInFlight = (node: Pick<GraphNode, "status">): boolean => IN_FLIGH
 
 const lockedCache = new WeakMap<BoardGraph, Set<Id>>();
 
+const numberCache = new WeakMap<BoardGraph, Map<Id, number>>();
+
+const chatNumbersOf = (graph: BoardGraph): Map<Id, number> => {
+  const cached = numberCache.get(graph);
+  if (cached) return cached;
+  const chats = liveNodes(graph).filter((node) => node.kind === "turn").sort((left, right) => left.createdAt - right.createdAt);
+  const chatIds = new Set(chats.map((node) => node.id));
+  const links = new Map<Id, Id[]>(chats.map((node) => [node.id, []]));
+  const childIds = new Set<Id>();
+  for (const edge of Object.values(graph.edges)) {
+    if (edge.deleted || !chatIds.has(edge.fromId) || !chatIds.has(edge.toId)) continue;
+    links.get(edge.fromId)!.push(edge.toId);
+    links.get(edge.toId)!.push(edge.fromId);
+    childIds.add(edge.toId);
+  }
+  const numbers = new Map<Id, number>();
+  for (const chat of chats) {
+    if (numbers.has(chat.id)) continue;
+    const members = new Set([chat.id]);
+    for (const member of members) links.get(member)!.forEach((linked) => members.add(linked));
+    chats
+      .filter((node) => members.has(node.id))
+      .sort((left, right) => Number(childIds.has(left.id)) - Number(childIds.has(right.id)))
+      .forEach((node, index) => numbers.set(node.id, index + 1));
+  }
+  numberCache.set(graph, numbers);
+  return numbers;
+};
+
+export const chatNumberOf = (graph: BoardGraph, id: Id): number | undefined => chatNumbersOf(graph).get(id);
+
 export const lockedNodeIds = (graph: BoardGraph): Set<Id> => {
   const cached = lockedCache.get(graph);
   if (cached) return cached;

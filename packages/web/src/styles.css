@@ -450,8 +450,6 @@ select, input, textarea { border: 1px solid var(--border); border-radius: 8px; p
 .node-actions button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .node-below { position: absolute; top: 100%; left: 0; right: 0; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
 .node-actions { display: flex; flex-wrap: wrap; gap: 4px; }
-.next-prompt { text-align: left; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); color: var(--muted); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); cursor: text; }
-.next-prompt:hover { border-color: var(--accent); }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); }
 .icon-button:hover:not(:disabled) { background: var(--hover-strong); color: var(--text); }
 .environment-input { width: 320px; font-family: var(--mono-font); font-size: 12px; resize: vertical; }
@@ -763,3 +761,10 @@ button.reader-title:hover { color: var(--accent-text); text-decoration: underlin
 .telemetry-question { color: var(--accent-text); font-size: 17px; font-weight: 700; }
 .telemetry-actions button { flex: 1; height: auto; min-height: 32px; padding: 6px 10px; }
 .telemetry-preview { padding: 0 22px 18px; }
+.composer.follow-up { flex: none; margin-top: 8px; }
+.follow-up .cm-scroller { max-height: 96px; }
+.title-edit { flex: none; display: inline-flex; padding: 0; border: 0; background: none; color: var(--muted); opacity: 0; }
+.title-edit .icon { width: 13px; height: 13px; }
+.node-wrapper:hover .title-edit, .node-wrapper.selected .title-edit, .title-edit:focus-visible { opacity: 1; }
+.node-number { flex: none; min-width: 18px; margin-left: auto; padding: 0 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--card); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; color: var(--muted); }
+.comments-chip + .node-number { margin-left: 0; }
