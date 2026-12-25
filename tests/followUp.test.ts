@@ -62,4 +62,19 @@ describe("follow-ups in one node", () => {
     const { graph } = await client.view(boardId);
     expect([chatNumberOf(graph, nodeId), chatNumberOf(graph, childId)]).toEqual([1, 2]);
   });
+
+  it("renames the board when the first parent node is renamed, but not for a child", async () => {
+    const created = (await command({ type: "createBoard", title: "Before", workspacePath: directory, mode: "fake" })).json.id;
+    const parent = (await command({ type: "reply", boardId: created, parentIds: [], prompt: "parent" })).json.nodeId;
+    await client.waitForStatus(created, parent, "done");
+    const child = (await command({ type: "reply", boardId: created, parentIds: [parent], prompt: "child" })).json.nodeId;
+    await client.waitForStatus(created, child, "done");
+    const boardTitle = async () => (await command({ type: "updateBoard", boardId: created })).json.title;
+
+    await command({ type: "editNode", boardId: created, nodeId: child, fields: { title: "Child name" } });
+    expect(await boardTitle()).toBe("Before");
+
+    await command({ type: "editNode", boardId: created, nodeId: parent, fields: { title: "Parent name" } });
+    expect(await boardTitle()).toBe("Parent name");
+  });
 });

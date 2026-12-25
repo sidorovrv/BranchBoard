@@ -9,6 +9,7 @@ import {
   DEFAULT_BOARD_TITLE,
   fileNameOf,
   hasAutoTitle,
+  isFirstParentChat,
   MAX_EXTRACTED_FILE_BYTES,
   titleForPrompt,
   importBoardDocument,
@@ -76,6 +77,12 @@ const CLIENT_EDIT_TYPES = ["connect", "disconnect", "reattach", "reorderParents"
 
 const editHandler: Handler = ({ boards }, { boardId, ...edit }) => {
   boards.commitEdit(boardId!, edit as GraphEdit);
+  const title = edit.type === "editNode" ? String((edit as { fields?: { title?: unknown } }).fields?.title ?? "").trim() : "";
+  const { board, graph } = boards.stateOf(boardId!);
+  if (title && title !== board.title && isFirstParentChat(graph, edit.nodeId as Id)) {
+    boards.saveBoard({ ...board, title, updatedAt: now() });
+    boards.announceBoard(boardId!);
+  }
   return { ok: true };
 };
 

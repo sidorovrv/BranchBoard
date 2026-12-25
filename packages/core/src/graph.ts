@@ -192,6 +192,9 @@ const chatNumbersOf = (graph: BoardGraph): Map<Id, number> => {
 
 export const chatNumberOf = (graph: BoardGraph, id: Id): number | undefined => chatNumbersOf(graph).get(id);
 
+export const isFirstParentChat = (graph: BoardGraph, id: Id): boolean =>
+  [...chatNumbersOf(graph)].find(([, number]) => number === 1)?.[0] === id;
+
 export const lockedNodeIds = (graph: BoardGraph): Set<Id> => {
   const cached = lockedCache.get(graph);
   if (cached) return cached;
